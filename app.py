@@ -89,13 +89,18 @@ def clone():
     ref_tmp.close()
 
     try:
-        client = Client("tonyassi/voice-clone")
+        client = Client("mrfakename/E2-F5-TTS")
         result = client.predict(
-            text=text,
-            audio=handle_file(ref_tmp.name),
-            api_name="/predict"
+            ref_audio_input=handle_file(ref_tmp.name),
+            ref_text_input="",
+            gen_text_input=text,
+            remove_silence=True,
+            cross_fade_duration_slider=0.15,
+            speed_slider=1.0,
+            api_name="/basic_tts"
         )
-        return send_file(result, as_attachment=True, download_name="my_cloned_voice.wav")
+        out_audio = result[0] if isinstance(result, (list, tuple)) else result
+        return send_file(out_audio, as_attachment=True, download_name="my_cloned_voice.wav")
     except Exception as e:
         return f"সার্ভার ব্যস্ত আছে, একটু পর আবার চেষ্টা করুন। ত্রুটি: {str(e)}", 500
 
