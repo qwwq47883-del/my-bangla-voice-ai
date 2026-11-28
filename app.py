@@ -44,7 +44,7 @@ HTML_PAGE = """
     </div>
 
     <div class="card">
-        <h3>২. নিজের কণ্ঠ ক্লোন করুন (Voice Clone)</h3>
+        <h3>২. নিজের কণ্ঠ ক্লোন করুন (টোকেন ছাড়াই)</h3>
         <form method="POST" action="/clone" enctype="multipart/form-data">
             <label>আপনার রেকর্ড করা ভয়েস আপলোড করুন (১০-১৫ সেকেন্ড):</label>
             <input type="file" name="ref_audio" accept="audio/*" required>
@@ -89,26 +89,27 @@ def clone():
     ref_tmp.close()
 
     errors = []
-    # প্রথম ব্যাকআপ সার্ভার: tonyassi/voice-clone (fn_index=0)
+    # ১. ফ্রি টোকেন-মুক্ত সার্ভার: myshell-ai/OpenVoice
     try:
-        client = Client("tonyassi/voice-clone")
-        result = client.predict(text, handle_file(ref_tmp.name), fn_index=0)
-        out_audio = result[0] if isinstance(result, (list, tuple)) else result
+        client = Client("myshell-ai/OpenVoice")
+        result = client.predict(text, "default", handle_file(ref_tmp.name), True, fn_index=0)
+        out_audio = result[1] if isinstance(result, (list, tuple)) and len(result) > 1 else (result[0] if isinstance(result, (list, tuple)) else result)
         return send_file(out_audio, as_attachment=True, download_name="my_cloned_voice.wav")
     except Exception as e1:
-        errors.append(f"S1: {str(e1)}")
+        errors.append(f"OpenVoice: {str(e1)}")
 
-    # দ্বিতীয় ব্যাকআপ সার্ভার: mrfakename/E2-F5-TTS (fn_index=0)
+    # ২. ব্যাকআপ ফ্রি সার্ভার: coqui/xtts
     try:
-        client = Client("mrfakename/E2-F5-TTS")
-        result = client.predict(handle_file(ref_tmp.name), "", text, True, 0.15, 1.0, fn_index=0)
-        out_audio = result[0] if isinstance(result, (list, tuple)) else result
+        client = Client("coqui/xtts")
+        result = client.predict(text, "hi", handle_file(ref_tmp.name), None, False, False, False, True, fn_index=0)
+        out_audio = result[1] if isinstance(result, (list, tuple)) and len(result) > 1 else (result[0] if isinstance(result, (list, tuple)) else result)
         return send_file(out_audio, as_attachment=True, download_name="my_cloned_voice.wav")
     except Exception as e2:
-        errors.append(f"S2: {str(e2)}")
+        errors.append(f"XTTS: {str(e2)}")
 
-    return f"সার্ভার ব্যস্ত আছে, একটু পর আবার চেষ্টা করুন। বিস্তারিত: {' | '.join(errors)}", 500
+    return f"সার্ভার সাময়িকভাবে ব্যস্ত আছে, কিছুক্ষণ পর আবার চেষ্টা করুন। ({' | '.join(errors)})", 500
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
     app.run(host="0.0.0.0", port=port)
+        
