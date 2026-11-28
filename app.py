@@ -88,21 +88,26 @@ def clone():
     audio_file.save(ref_tmp.name)
     ref_tmp.close()
 
+    errors = []
+    # প্রথম ব্যাকআপ সার্ভার: tonyassi/voice-clone (fn_index=0)
     try:
-        client = Client("mrfakename/E2-F5-TTS")
-        result = client.predict(
-            ref_audio_input=handle_file(ref_tmp.name),
-            ref_text_input="",
-            gen_text_input=text,
-            remove_silence=True,
-            cross_fade_duration_slider=0.15,
-            speed_slider=1.0,
-            api_name="/basic_tts"
-        )
+        client = Client("tonyassi/voice-clone")
+        result = client.predict(text, handle_file(ref_tmp.name), fn_index=0)
         out_audio = result[0] if isinstance(result, (list, tuple)) else result
         return send_file(out_audio, as_attachment=True, download_name="my_cloned_voice.wav")
-    except Exception as e:
-        return f"সার্ভার ব্যস্ত আছে, একটু পর আবার চেষ্টা করুন। ত্রুটি: {str(e)}", 500
+    except Exception as e1:
+        errors.append(f"S1: {str(e1)}")
+
+    # দ্বিতীয় ব্যাকআপ সার্ভার: mrfakename/E2-F5-TTS (fn_index=0)
+    try:
+        client = Client("mrfakename/E2-F5-TTS")
+        result = client.predict(handle_file(ref_tmp.name), "", text, True, 0.15, 1.0, fn_index=0)
+        out_audio = result[0] if isinstance(result, (list, tuple)) else result
+        return send_file(out_audio, as_attachment=True, download_name="my_cloned_voice.wav")
+    except Exception as e2:
+        errors.append(f"S2: {str(e2)}")
+
+    return f"সার্ভার ব্যস্ত আছে, একটু পর আবার চেষ্টা করুন। বিস্তারিত: {' | '.join(errors)}", 500
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 10000))
