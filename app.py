@@ -1,10 +1,9 @@
 
 import asyncio
-import os
 import io
+import os
 import tempfile
 import requests
-import msgpack
 
 from flask import Flask, request, send_file, render_template_string
 import edge_tts
@@ -60,15 +59,17 @@ button {
 
 <div class="card">
 <h3>১. সাধারণ বাংলা ভয়েস</h3>
+
 <form method="POST" action="/generate">
+
 <textarea name="text" rows="4"
 placeholder="এখানে বাংলা সংলাপ লিখুন..." required></textarea>
 
 <select name="voice">
 <option value="bn-BD-PradeepNeural">পুরুষ কণ্ঠ (বাংলাদেশ)</option>
 <option value="bn-BD-NabanitaNeural">নারী কণ্ঠ (বাংলাদেশ)</option>
-<option value="bn-IN-BashkarNeural">পুরুষ কণ্ঠ (কলকাতা)</option>
-<option value="bn-IN-TanishaaNeural">নারী কণ্ঠ (কলকাতা)</option>
+<option value="bn-IN-BashkarNeural">পুরুষ কণ্ঠ (ভারত)</option>
+<option value="bn-IN-TanishaaNeural">নারী কণ্ঠ (ভারত)</option>
 </select>
 
 <label>পিচ:</label>
@@ -77,39 +78,38 @@ placeholder="এখানে বাংলা সংলাপ লিখুন..."
 <label>কথার গতি:</label>
 <input type="text" name="rate" value="-5%">
 
-<button type="submit">ভয়েস তৈরি ও ডাউনলোড করুন</button>
+<button type="submit">ভয়েস তৈরি করুন</button>
 </form>
 </div>
 
 <div class="card">
 <h3>২. নিজের কণ্ঠে ভয়েস তৈরি করুন</h3>
 
-<form method="POST" action="/clone" enctype="multipart/form-data">
+<p>তোমার Fish Audio-তে সংরক্ষিত কণ্ঠ ব্যবহার হবে।</p>
 
-<label>আপনার রেকর্ড করা ভয়েস (১০-৩০ সেকেন্ড):</label>
-<input type="file" name="ref_audio" accept="audio/*" required>
+<form method="POST" action="/clone">
 
-<label>রেকর্ডিংয়ে যে কথাগুলো বলেছেন, সেগুলো লিখুন:</label>
-<textarea name="reference_text" rows="3"
-placeholder="আপনার রেকর্ড করা কথাগুলো এখানে লিখুন..." required></textarea>
-
-<label>আপনার কণ্ঠে যে নতুন কথা বলাতে চান:</label>
-<textarea name="text" rows="4"
-placeholder="এখানে নতুন সংলাপ লিখুন..." required></textarea>
+<textarea name="text" rows="5"
+placeholder="এখানে গল্প বা সংলাপ লিখুন..."
+required></textarea>
 
 <button type="submit" class="clone-btn">
 নিজের কণ্ঠে ভয়েস তৈরি করুন
 </button>
-
 </form>
 </div>
+
 </body>
 </html>
 """
 
+
 async def create_audio(text, voice, pitch, rate, output_path):
     communicate = edge_tts.Communicate(
-        text, voice, pitch=pitch, rate=rate
+        text,
+        voice,
+        pitch=pitch,
+        rate=rate
     )
     await communicate.save(output_path)
 
@@ -121,79 +121,88 @@ def home():
 
 @app.route("/generate", methods=["POST"])
 def generate():
-    text = request.form.get("text", "")
+    text = request.form.get("text", "").strip()
     voice = request.form.get("voice", "bn-BD-PradeepNeural")
     pitch = request.form.get("pitch", "+0Hz")
-    rate = request.form.get("rate", "+0%")
+    rate = request.form.get("rate", "-5%")
 
     if not text:
-        return "লেখা লিখুন!", 400
+        return "লেখা লিখুন।", 400
 
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp3")
-    tmp.close()
+    tmp_path = None
 
     try:
-        asyncio.run(create_audio(text, voice, pitch, rate, tmp.name))
+        with tempfile.NamedTemporaryFile(
+            delete=False, suffix=".mp3"
+        ) as tmp:
+            tmp_path = tmp.name
+
+        asyncio.run(
+            create_audio(text, voice, pitch, rate, tmp_path)
+        )
+
+        with open(tmp_path, "rb") as audio_file:
+            audio_data = audio_file.read()
+
         return send_file(
-            tmp.name,
+            io.BytesIO(audio_data),
+            mimetype="audio/mpeg",
             as_attachment=True,
             download_name="bangla_voice.mp3"
         )
+
     except Exception as e:
-        return f"ভয়েস তৈরি করা যায়নি: {str(e)}", 500
+        return f"সাধারণ ভয়েস তৈরি হয়নি: {str(e)}", 500
+
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 @app.route("/clone", methods=["POST"])
 def clone():
     api_key = os.environ.get("FISH_API_KEY")
+    voice_id = os.environ.get("FISH_VOICE_ID")
 
     if not api_key:
-        return "Render-এ FISH_API_KEY সেট করা নেই।", 500
+        return "FISH_API_KEY পাওয়া যায়নি।", 500
+
+    if not voice_id:
+        return "FISH_VOICE_ID পাওয়া যায়নি।", 500
 
     text = request.form.get("text", "").strip()
-    reference_text = request.form.get("reference_text", "").strip()
-    audio_file = request.files.get("ref_audio")
 
-    if not text or not reference_text or not audio_file:
-        return "অডিও, রেকর্ডিংয়ের লেখা এবং নতুন সংলাপ দিন!", 400
+    if not text:
+        return "গল্প বা সংলাপ লিখুন।", 400
 
     try:
-        audio_bytes = audio_file.read()
-
-        if not audio_bytes:
-            return "অডিও ফাইল খালি।", 400
-
         payload = {
             "text": text,
-            "references": [
-                {
-                    "audio": audio_bytes,
-                    "text": reference_text
-                }
-            ],
+            "reference_id": voice_id,
             "format": "mp3"
         }
 
-        body = msgpack.packb(payload, use_bin_type=True)
-
         headers = {
             "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/msgpack",
+            "Content-Type": "application/json",
             "model": "s2.1-pro-free"
         }
 
         response = requests.post(
             "https://api.fish.audio/v1/tts",
             headers=headers,
-            data=body,
+            json=payload,
             timeout=180
         )
 
         if response.status_code != 200:
             return (
-                "Fish Audio থেকে ভয়েস তৈরি হয়নি। "
-                f"Error {response.status_code}: {response.text[:1500]}"
+                f"Fish Audio Error {response.status_code}: "
+                f"{response.text[:1500]}"
             ), 500
+
+        if not response.content:
+            return "Fish Audio কোনো অডিও পাঠায়নি।", 500
 
         return send_file(
             io.BytesIO(response.content),
@@ -202,11 +211,13 @@ def clone():
             download_name="my_cloned_voice.mp3"
         )
 
+    except requests.exceptions.Timeout:
+        return "Fish Audio উত্তর দিতে বেশি সময় নিচ্ছে। আবার চেষ্টা করুন।", 504
+
     except Exception as e:
-        return f"ভয়েস তৈরিতে সমস্যা হয়েছে: {str(e)}", 500
+        return f"নিজের কণ্ঠ তৈরি হয়নি: {str(e)}", 500
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
+    port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-    
